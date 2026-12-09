@@ -1210,6 +1210,16 @@ mod copy {
         (!buffers.is_empty()).then_some(buffers)
     }
 
+    /// Places whose panel drawing must not hold up the present.
+    ///
+    /// The corner performance panel and the middle F10 menu can both need
+    /// expensive CPU-side painting at large output sizes. The top progress
+    /// panel remains synchronous: it is a small text panel, not a GDI-painted
+    /// full-size picture.
+    pub(super) fn off_present_place(place: Place) -> bool {
+        matches!(place, Place::Middle | Place::Corner)
+    }
+
     /// [`record`] for the panel at `place`.
     #[allow(clippy::too_many_arguments)]
     fn record_one(
@@ -1225,7 +1235,7 @@ mod copy {
         let mut drawn = DRAWN[place as usize].lock().unwrap_or_else(|e| e.into_inner());
         let sq = squeeze_of(width, height);
         let output = (width, height, format.0, sq);
-        let off_present = place == Place::Corner && crate::perf_flags::overlay_off_present();
+        let off_present = off_present_place(place) && crate::perf_flags::overlay_off_present();
         // Read before anything is made for it ([`super::epoch_at`]).
         let epoch = super::epoch_at(place);
         // On the overlay's thread path a picture of what the place showed
@@ -1544,6 +1554,15 @@ mod tests {
         let panel = Panel { columns: 30, rows: vec![row(&[(0, "RAM"), (24, "6.3 GB")])] }.fit(33);
         assert_eq!(panel.columns, 33);
         assert_eq!(columns(&panel.rows[0]), [0, 27]);
+    }
+
+    #[test]
+    fn the_menu_and_corner_panels_are_made_off_present_but_top_is_not() {
+        use super::{Place, copy::off_present_place};
+
+        assert!(off_present_place(Place::Middle), "the F10 menu must not paint on present");
+        assert!(off_present_place(Place::Corner), "the painted performance panel already uses the worker");
+        assert!(!off_present_place(Place::Top), "the small progress panel stays synchronous");
     }
 
     #[test]
